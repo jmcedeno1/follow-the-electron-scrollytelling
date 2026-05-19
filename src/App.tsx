@@ -1,24 +1,34 @@
-import { useRef } from 'react';
-import { motion, useScroll, useTransform, useMotionValueEvent } from 'motion/react';
-import { scenes, TOTAL_DURATION } from './data/scenes';
+import { useRef, useEffect, useState } from 'react';
+import { motion } from 'motion/react';
+import { scenes } from './data/scenes';
 
 function App() {
-  const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const [activeSceneId, setActiveSceneId] = useState<number | null>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
 
-  const { scrollYProgress } = useScroll({
-    target: containerRef,
-    offset: ['start start', 'end end'],
-  });
+  useEffect(() => {
+    if (!activeSceneId || !videoRef.current) return;
 
-  useMotionValueEvent(scrollYProgress, 'change', (latest) => {
-    if (videoRef.current && videoRef.current.duration) {
-      videoRef.current.currentTime = latest * TOTAL_DURATION;
-    }
-  });
+    const scene = scenes.find((s) => s.id === activeSceneId);
+    if (!scene) return;
+
+    const video = videoRef.current;
+    video.currentTime = scene.startTime;
+    setIsPlaying(true);
+    video.play();
+
+    const handleEnded = () => {
+      setIsPlaying(false);
+    };
+
+    video.addEventListener('ended', handleEnded);
+    return () => video.removeEventListener('ended', handleEnded);
+  }, [activeSceneId]);
 
   return (
-    <div ref={containerRef} className="relative bg-[#0A0A12]" style={{ height: '900vh' }}>
+    <div className="relative bg-[#0A0A12]" style={{ height: '900vh', scrollBehavior: 'smooth' }}>
+      {/* Sticky video container */}
       <div className="sticky top-0 h-screen w-screen overflow-hidden">
         <video
           ref={videoRef}
@@ -30,38 +40,70 @@ function App() {
         />
         <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/40 pointer-events-none" />
 
+        {/* Scene overlays */}
         {scenes.map((scene) => (
-          <SceneOverlay key={scene.id} scene={scene} scrollYProgress={scrollYProgress} />
+          <SceneCard key={scene.id} scene={scene} isActive={activeSceneId === scene.id} isPlaying={isPlaying} />
         ))}
 
-        <ScrollProgress scrollYProgress={scrollYProgress} />
+        {/* Progress indicator */}
+        <div className="absolute bottom-0 left-0 right-0 h-1 bg-white/10 z-20">
+          <motion.div
+            className="h-full bg-[#E8601C]"
+            animate={{ width: `${(activeSceneId || 1) * (100 / 9)}%` }}
+            transition={{ duration: 0.4 }}
+          />
+        </div>
+      </div>
+
+      {/* Scene sections for snap-scroll */}
+      {scenes.map((scene) => (
+        <SceneSection key={scene.id} scene={scene} onEnter={() => setActiveSceneId(scene.id)} />
+      ))}
+    </div>
+  );
+}
+
+function SceneSection({ scene, onEnter }: { scene: typeof scenes[0]; onEnter: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          onEnter();
+        }
+      },
+      { threshold: 0.5 }
+    );
+
+    if (ref.current) {
+      observer.observe(ref.current);
+    }
+    return () => observer.disconnect();
+  }, [onEnter]);
+
+  return (
+    <div
+      ref={ref}
+      className="h-screen w-screen snap-start flex items-center justify-center bg-[#0A0A12]"
+      style={{ scrollSnapAlign: 'start' }}
+    >
+      <div className="text-center text-white/40 text-sm">
+        Scroll to load scene {scene.id}...
       </div>
     </div>
   );
 }
 
-function SceneOverlay({ scene, scrollYProgress }: { scene: typeof scenes[0]; scrollYProgress: any }) {
-  const start = scene.startTime / TOTAL_DURATION;
-  const end = scene.endTime / TOTAL_DURATION;
-  const fadeIn = start + 0.005;
-  const fadeOut = end - 0.005;
-
-  const opacity = useTransform(
-    scrollYProgress,
-    [start, fadeIn, fadeOut, end],
-    [0, 1, 1, 0]
-  );
-
-  const y = useTransform(
-    scrollYProgress,
-    [start, fadeIn, fadeOut, end],
-    [20, 0, 0, -20]
-  );
-
+function SceneCard({ scene, isActive, isPlaying }: { scene: typeof scenes[0]; isActive: boolean; isPlaying: boolean }) {
   return (
     <motion.div
-      style={{ opacity, y }}
-      className="absolute bottom-16 left-16 max-w-md z-10"
+      animate={{
+        opacity: isActive ? 1 : 0,
+        y: isActive ? 0 : 20,
+      }}
+      transition={{ duration: 0.4 }}
+      className="absolute bottom-16 left-16 max-w-md z-10 pointer-events-none"
     >
       <div className="bg-black/60 backdrop-blur-md border border-white/10 rounded-lg p-6">
         <div className="text-xs tracking-[0.2em] text-[#E8601C] mb-2 font-medium">
@@ -73,18 +115,14 @@ function SceneOverlay({ scene, scrollYProgress }: { scene: typeof scenes[0]; scr
         <p className="text-sm text-white/80 leading-relaxed">
           {scene.simple}
         </p>
+        {isPlaying && (
+          <div className="mt-4 flex items-center gap-2">
+            <div className="w-2 h-2 bg-[#E8601C] rounded-full animate-pulse" />
+            <span className="text-xs text-white/50">Playing...</span>
+          </div>
+        )}
       </div>
     </motion.div>
-  );
-}
-
-function ScrollProgress({ scrollYProgress }: { scrollYProgress: any }) {
-  const width = useTransform(scrollYProgress, [0, 1], ['0%', '100%']);
-
-  return (
-    <div className="absolute bottom-0 left-0 right-0 h-1 bg-white/10 z-20">
-      <motion.div className="h-full bg-[#E8601C]" style={{ width }} />
-    </div>
   );
 }
 
